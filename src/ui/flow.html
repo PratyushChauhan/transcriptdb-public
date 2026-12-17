@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>transcriptdb flow</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0c0e0f; --grid: #1f2528; --card: #131719; --card-2: #171c1e; --line: #273034; --line-2: #34403f;
+    --text: #ebe6db; --muted: #8b928e; --faint: #565e5b;
+    --ok: #9fe06d; --warn: #f2b44a; --err: #ff6b57; --idle: #5d6562; --flow: #7fd6c8;
+    --display: 'Bricolage Grotesque', ui-sans-serif, system-ui, sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 12px/1.45 var(--mono); overflow: hidden }
+  button { font: inherit; color: var(--text); background: var(--card-2); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; cursor: pointer }
+  button:hover { border-color: var(--line-2); background: #1d2326 }
+  .top { position: fixed; inset: 0 0 auto 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px 24px;
+    background: linear-gradient(var(--bg) 55%, transparent); pointer-events: none }
+  .top > * { pointer-events: auto }
+  h1 { font: 700 21px/1 var(--display); letter-spacing: -0.02em; margin: 0 }
+  h1 span { color: var(--muted); font-weight: 500 }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--card) }
+  .meta { color: var(--muted) }
+  .spacer { flex: 1 }
+  .legend { display: flex; gap: 12px; color: var(--muted) }
+  .legend i { display: inline-block; width: 22px; height: 0; border-top: 2px dashed var(--idle); vertical-align: middle; margin-right: 5px }
+  .legend i.a { border-top: 2px solid var(--flow) }
+  .legend i.e { border-top-color: var(--err) }
+
+  #viewport { position: absolute; inset: 0; cursor: grab; touch-action: none;
+    background-image: radial-gradient(var(--grid) 1.2px, transparent 1.2px) }
+  #viewport.panning { cursor: grabbing }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0 }
+  #edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none }
+
+  .node { position: absolute; width: 270px; background: var(--card); border: 1px solid var(--line); border-radius: 11px;
+    box-shadow: 0 14px 34px #0009; transition: border-color .3s, box-shadow .3s; user-select: none }
+  .node.wide { width: 310px }
+  .node::before { content: ''; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: currentColor }
+  .node.sel { box-shadow: 0 0 0 2px var(--flow), 0 14px 34px #0009 }
+  .node.s-err { border-color: color-mix(in srgb, var(--err) 55%, var(--line)); animation: alarm 2.4s ease-in-out infinite }
+  @keyframes alarm { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--err) 18%, transparent), 0 14px 34px #0009 } }
+  .nh { padding: 10px 12px 9px 14px; border-bottom: 1px solid var(--line); cursor: move }
+  .kicker { font-size: 10px; text-transform: uppercase; letter-spacing: .13em; color: var(--muted); display: flex; justify-content: space-between; gap: 8px }
+  .title { font: 700 17px/1.15 var(--display); letter-spacing: -0.01em; margin-top: 3px; overflow-wrap: anywhere }
+  .note { margin-top: 4px; color: var(--muted) }
+  .node .note b { color: currentColor; font-weight: 600 }
+  .rows { padding: 7px 12px 10px 14px }
+  .row { display: flex; justify-content: space-between; gap: 10px; padding: 1.5px 0; color: var(--muted); white-space: nowrap }
+  .row > span:first-child { overflow: hidden; text-overflow: ellipsis }
+  .row b { color: var(--text); font-weight: 600 }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent) }
+  .tiny { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); margin-right: 7px; vertical-align: 1px }
+  .tiny.on { background: var(--flow); box-shadow: 0 0 6px var(--flow) }
+  .s-ok { color: var(--ok) } .s-warn { color: var(--warn) } .s-err { color: var(--err) } .s-idle { color: var(--idle) }
+  .node > .nh .title, .node .rows { color: var(--text) }
+
+  .edge { fill: none; stroke: var(--idle); stroke-width: 1.6; stroke-dasharray: 3 7; opacity: .8 }
+  .edge.active { stroke: var(--flow); stroke-dasharray: 12 9; animation: flow 1.1s linear infinite; opacity: 1 }
+  .edge.err { stroke: var(--err); opacity: 1 }
+  @keyframes flow { to { stroke-dashoffset: -21 } }
+  .elabel { font: 10.5px var(--mono); fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round }
+
+  #panel { position: fixed; right: 12px; top: 70px; bottom: 12px; width: min(400px, calc(100vw - 24px)); z-index: 6; overflow: auto;
+    background: var(--card-2); border: 1px solid var(--line-2); border-radius: 13px; padding: 16px 18px 20px;
+    transform: translateX(calc(100% + 24px)); transition: transform .28s cubic-bezier(.2, .8, .2, 1); box-shadow: -20px 0 50px #000a }
+  #panel.open { transform: none }
+  #panel h2 { font: 700 20px/1.1 var(--display); margin: 2px 0 4px; overflow-wrap: anywhere }
+  #panel h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .13em; color: var(--muted); font-weight: 600; margin: 18px 0 6px }
+  #panel table { width: 100%; border-collapse: collapse }
+  #panel td, #panel th { text-align: left; padding: 4px 6px 4px 0; border-bottom: 1px solid var(--line); vertical-align: top }
+  #panel th { color: var(--muted); font-weight: 400 }
+  #panel td.n { text-align: right; white-space: nowrap }
+  #panel .err { color: var(--err); overflow-wrap: anywhere }
+  #panel .path { color: var(--muted); overflow-wrap: anywhere; font-size: 11px }
+  #panel .bar { height: 6px; border-radius: 3px; background: var(--flow); opacity: .75 }
+  #panel .close { position: absolute; right: 12px; top: 12px }
+  .empty { color: var(--faint) }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 7; display: none }
+  #toast.show { display: inline-flex }
+  @media (max-width: 640px) { .legend { display: none } .top { padding: 10px 16px 18px } }
+  @media (prefers-reduced-motion: reduce) { .edge.active { animation: none } .node.s-err { animation: none } #panel { transition: none } }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>transcriptdb <span>flow</span></h1>
+  <span class="pill" id="overall"><span class="dot s-idle"></span>loading</span>
+  <span class="meta" id="meta"></span>
+  <span class="spacer"></span>
+  <span class="legend"><span><i class="a"></i>data moved (last 10 min)</span><span><i></i>quiet</span><span><i class="e"></i>failing</span></span>
+  <button id="fit" title="Fit everything on screen (F)">Fit</button>
+  <button id="reset" title="Forget dragged positions">Reset layout</button>
+</div>
+<div id="viewport"><div id="world"><svg id="edges"></svg></div></div>
+<aside id="panel" aria-live="polite"><button class="close" id="close">Close</button><div id="pbody"></div></aside>
+<span class="pill" id="toast"><span class="dot s-err"></span><span id="toastmsg"></span></span>
+<script>
+  'use strict'
+  const $ = (s) => document.querySelector(s)
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+  const num = (n) => (n = n || 0, n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : String(n))
+  const bytes = (b) => (b >= 2 ** 30 ? (b / 2 ** 30).toFixed(2) + ' GB' : (b / 2 ** 20).toFixed(1) + ' MB')
+  const ago = (t, now) => {
+    if (!t) return 'never'
+    const s = Math.max(0, (now - t) / 1000)
+    return s < 60 ? Math.round(s) + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? (s / 3600).toFixed(1) + 'h ago' : Math.round(s / 86400) + 'd ago'
+  }
+  const OS = { linux: 'Linux', darwin: 'macOS', win32: 'Windows' }
+  const RANK = { ok: 0, idle: 1, warn: 2, err: 3 }
+  const COLS = [40, 450, 790, 1110, 1430, 1750]
+  const RECENT = 10 * 60e3
+
+  // Canvas state: pan/zoom transform and node positions the user dragged (kept per browser).
+  const view = { x: 0, y: 0, k: 1 }
+  let pos = {}
+  try { pos = JSON.parse(localStorage.getItem('tdb-flow-pos') || '{}') } catch {}
+  const savePos = () => { try { localStorage.setItem('tdb-flow-pos', JSON.stringify(pos)) } catch {} }
+  let data = null, model = { nodes: [], edges: [] }, selected = null, fitted = false
+
+  /** Pass status shared by collectors and the server's local loop. */
+  function passState(p, now, local, lastSeen) {
+    // Collectors built before heartbeats still upload; judge them by when their files last arrived.
+    if (!p && !local && lastSeen && now - lastSeen < 30 * 60e3) return ['warn', `<b>uploading</b>, last ${ago(lastSeen, now)} · old build: update it to send heartbeats`]
+    if (!p) return ['idle', local ? 'no pass since the server started' : 'no heartbeat and no upload in 30 min']
+    const every = (p.every || 300) * 1000
+    if (now - p.at > every * 3 + 120e3) return ['err', `<b>stale</b>: last pass ${ago(p.at, now)}`]
+    if (p.failed) return ['warn', `<b>${p.failed} source${p.failed > 1 ? 's' : ''} failed</b> · ${ago(p.at, now)}`]
+    return ['ok', `pass ${ago(p.at, now)} · every ${Math.round((p.every || 300) / 60)} min`]
+  }
+
+  /** Turns the /v1/flow snapshot into canvas nodes and edges, each with a status. */
+  function build(d) {
+    const now = d.now, N = [], E = []
+    const host = d.server.host
+    const remote = d.machines.filter((m) => m.host !== host)
+    // Data moved recently: new records stored in the last 10 minutes (lastSeen survives server restarts).
+    const fresh = (a) => (a.lastBatch && now - a.lastBatch < RECENT) || (a.lastSeen && now - a.lastSeen < RECENT)
+    for (const m of [...d.machines].sort((a, b) => (a.host === host ? -1 : b.host === host ? 1 : a.host.localeCompare(b.host)))) {
+      const local = m.host === host
+      m.adapters.forEach((a) => (a.host = m.host))
+      const [s, note] = passState(m.pass, now, local, Math.max(0, ...m.adapters.map((a) => a.lastSeen || 0)))
+      const rec = m.adapters.reduce((n, a) => n + a.records1h, 0)
+      N.push({
+        id: 'm:' + m.host, col: 0, wide: true, s, note, kicker: [(local ? 'this server' : 'collector'), OS[m.os] || m.os], title: m.host,
+        rows: m.adapters.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0)).map((a) => [`<span class="tiny ${fresh(a) ? 'on' : ''}"></span>${esc(a.name)}`, `<b>${num(a.files)}</b> files · new ${ago(a.lastSeen, now)}`]),
+        detail: () => machineDetail(m, now, local),
+      })
+      E.push({ from: 'm:' + m.host, to: local ? 'local' : 'upload', active: m.adapters.some(fresh), err: s === 'err', label: rec ? `${num(rec)} records/h` : '' })
+    }
+    const remoteRec = remote.reduce((n, m) => n + m.adapters.reduce((k, a) => k + a.records1h, 0), 0)
+    const upErr = d.uploads.errors.filter((e) => e.host !== host)
+    const upS = upErr.some((e) => now - e.at < 15 * 60e3) ? 'err' : upErr.length ? 'warn' : remote.some((m) => m.adapters.some(fresh)) ? 'ok' : 'idle'
+    N.push({ id: 'upload', col: 1, s: upS, kicker: ['POST /v1/ingest', 'tailnet'], title: 'Upload', note: upErr.length ? `<b>${upErr.length} failed</b> in the last hour` : `${remote.length} collector${remote.length === 1 ? '' : 's'} · zstd batches`,
+      rows: [[now - d.server.startedAt < 3600e3 ? 'records since restart' : 'records, last hour', `<b>${num(remoteRec)}</b>`], ['failed uploads', `<b>${upErr.length}</b>`], ['server up', ago(d.server.startedAt, now).replace(' ago', '')]],
+      detail: () => errorsDetail('Upload', 'Batches collectors sent to this server in the last hour.', upErr, now) })
+    const lp = d.machines.find((m) => m.host === host)?.pass ?? null
+    const [ls, lnote] = passState(lp, now, true)
+    const locErr = d.uploads.errors.filter((e) => e.host === host)
+    N.push({ id: 'local', col: 1, s: ls, kicker: ['local ingest', host], title: 'Local pass', note: lnote,
+      rows: [['sources', `<b>${num(lp?.sources)}</b>`], ['records, last pass', `<b>${num(lp?.records)}</b>`], ['failed sources', `<b>${num(lp?.failed)}</b>`]],
+      detail: () => errorsDetail('Local pass', `The server reads ${esc(host)}'s own transcripts every ${Math.round((lp?.every || 300) / 60)} minutes.`, locErr, now) })
+    const r = d.redaction, hidden = r.rules.reduce((n, x) => n + x.n, 0)
+    N.push({ id: 'redact', col: 2, s: r.stale ? 'warn' : 'ok', kicker: ['redaction', 'rules v' + r.version], title: 'Secrets hidden', note: r.stale ? `<b>${num(r.stale)} records</b> under older rules` : 'on each collector, before upload',
+      rows: r.rules.slice(0, 5).map((x) => [esc(x.rule), `<b>${num(x.n)}</b>`]).concat([['all rules', `<b>${num(hidden)}</b>`]]),
+      detail: () => redactDetail(r) })
+    const a = d.archive
+    N.push({ id: 'archive', col: 3, s: 'ok', kicker: ['raw archive', 'lossless'], title: 'Records', note: 'zstd chunks of ~4 MB',
+      rows: [['records', `<b>${num(a.records)}</b>`], ['chunks', `<b>${num(a.chunks)}</b>`], ['database', `<b>${bytes(a.bytes)}</b>`]], detail: () => simpleDetail('Raw archive', 'Every source record, redacted, deduplicated by content hash. Normalization never rewrites it.', [['records', num(a.records)], ['chunks', num(a.chunks)], ['database + WAL', bytes(a.bytes)]]) })
+    const z = d.normalized
+    N.push({ id: 'norm', col: 4, s: z.dirtyCount ? 'warn' : 'ok', kicker: ['normalized', 'rebuildable'], title: 'Sessions', note: z.dirtyCount ? `<b>${z.dirtyCount} sources</b> not normalized yet` : 'up to date with the archive',
+      rows: [['sessions', `<b>${num(z.sessions)}</b>`], ['messages', `<b>${num(z.messages)}</b>`], ['parts', `<b>${num(z.parts)}</b>`]], detail: () => dirtyDetail(z) })
+    const sOk = d.search.indexed === z.parts
+    N.push({ id: 'search', col: 5, s: sOk ? 'ok' : 'err', kicker: ['full-text', 'fts5'], title: 'Search index', note: sOk ? 'every part is indexed' : `<b>${num(Math.abs(z.parts - d.search.indexed))}</b> parts out of sync`,
+      rows: [['indexed parts', `<b>${num(d.search.indexed)}</b>`], ['parts', `<b>${num(z.parts)}</b>`]], detail: () => simpleDetail('Search index', 'parts_fts mirrors the parts table through triggers.', [['indexed', num(d.search.indexed)], ['parts', num(z.parts)]]) })
+    const any = d.machines.some((m) => m.adapters.some(fresh))
+    E.push({ from: 'upload', to: 'redact', active: remote.some((m) => m.adapters.some(fresh)), err: upS === 'err' },
+      { from: 'local', to: 'redact', active: d.machines.some((m) => m.host === host && m.adapters.some(fresh)), err: ls === 'err' },
+      { from: 'redact', to: 'archive', active: any, label: d.uploads.records1h ? `${num(d.uploads.records1h)} new/h` : '' },
+      { from: 'archive', to: 'norm', active: any, err: false, label: z.dirtyCount ? `${z.dirtyCount} behind` : '' },
+      { from: 'norm', to: 'search', active: any, err: !sOk })
+    return { nodes: N, edges: E }
+  }
+
+  const table = (head, rows) => `<table><tr>${head.map((h, i) => `<th${i ? ' class="n"' : ''}>${h}</th>`).join('')}</tr>${rows.join('')}</table>`
+  function machineDetail(m, now, local) {
+    const p = m.pass
+    const errs = p?.errors?.length ? p.errors.map((e) => `<tr><td><div class="err">${esc(e.error)}</div><div class="path">${esc(e.path)}</div></td></tr>`).join('') : ''
+    return `<div class="kicker">${local ? 'this server' : 'collector'} · ${esc(OS[m.os] || m.os)}</div><h2>${esc(m.host)}</h2>
+      <div class="meta">${p ? `last pass ${ago(p.at, now)} · ${num(p.sources)} sources · ${num(p.records)} records sent · ${num(p.failed)} failed` : 'No pass reported since the server started.'}</div>
+      <h3>Failing sources</h3>${errs ? `<table>${errs}</table>` : '<div class="empty">None in the last pass.</div>'}
+      <h3>Sources</h3>${table(['adapter', 'files', 'new records', 'records/h'], m.adapters.map((a) => `<tr><td>${esc(a.name)}</td><td class="n">${num(a.files)}</td><td class="n">${ago(a.lastSeen, now)}</td><td class="n">${num(a.records1h)}</td></tr>`))}`
+  }
+  function errorsDetail(title, text, errs, now) {
+    return `<h2>${title}</h2><div class="meta">${text}</div><h3>Failures, last hour</h3>` +
+      (errs.length ? `<table>${errs.slice().reverse().map((e) => `<tr><td><div class="err">${esc(e.error)}</div><div class="path">${esc(e.host)} · ${esc(e.adapter)} · ${ago(e.at, now)}</div></td></tr>`).join('')}</table>` : '<div class="empty">None.</div>')
+  }
+  function redactDetail(r) {
+    const max = Math.max(1, ...r.rules.map((x) => x.n))
+    return `<div class="kicker">rules v${r.version}</div><h2>Secrets hidden</h2><div class="meta">Each secret is replaced by &lt;REDACTED:rule:tag&gt; before it is stored. ${r.stale ? `<span class="err">${num(r.stale)} records were stored under older rules; run <b>rescrub</b>.</span>` : 'All records use the current rules.'}</div>
+      <h3>Hits by rule</h3>${table(['rule', 'hits'], r.rules.map((x) => `<tr><td>${esc(x.rule)}<div class="bar" style="width:${(100 * x.n) / max}%"></div></td><td class="n">${num(x.n)}</td></tr>`))}`
+  }
+  function dirtyDetail(z) {
+    return `<h2>Sessions</h2><div class="meta">Sessions, messages and parts derived from the archive. A source is behind when it has records newer than its last normalization.</div>
+      <h3>Behind (${z.dirtyCount})</h3>${z.dirty.length ? `<table>${z.dirty.map((x) => `<tr><td>${esc(x.adapter)} · ${esc(x.host)}<div class="path">${esc(x.path)}</div></td></tr>`).join('')}</table>` : '<div class="empty">None.</div>'}`
+  }
+  const simpleDetail = (title, text, rows) => `<h2>${title}</h2><div class="meta">${text}</div><h3>Counts</h3>${table(['', ''], rows.map(([k, v]) => `<tr><td>${k}</td><td class="n">${v}</td></tr>`))}`
+
+  // Rendering: nodes are HTML cards on a pannable, zoomable world; edges are SVG curves under them.
+  const world = $('#world'), svg = $('#edges'), vp = $('#viewport')
+  const els = new Map()
+  function render() {
+    const seen = new Set()
+    for (const n of model.nodes) {
+      seen.add(n.id)
+      let el = els.get(n.id)
+      if (!el) {
+        el = document.createElement('div')
+        el.className = 'node'
+        el.dataset.id = n.id
+        world.appendChild(el)
+        els.set(n.id, el)
+      }
+      el.className = `node s-${n.s}${n.wide ? ' wide' : ''}${selected === n.id ? ' sel' : ''}`
+      el.innerHTML = `<div class="nh"><div class="kicker"><span>${esc(n.kicker[0])}</span><span>${esc(n.kicker[1])}</span></div>
+        <div class="title">${esc(n.title)}</div><div class="note s-${n.s}"><span class="dot"></span> <span style="color:var(--muted)">${n.note}</span></div></div>
+        <div class="rows">${n.rows.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join('')}</div>`
+    }
+    for (const [id, el] of els) if (!seen.has(id)) (el.remove(), els.delete(id))
+    layout()
+    drawEdges()
+    if (selected) $('#pbody').innerHTML = model.nodes.find((n) => n.id === selected)?.detail() ?? ''
+  }
+  /** Default positions: one column per stage; machines stacked; dragged nodes keep their place. */
+  function layout() {
+    const h = (id) => els.get(id)?.offsetHeight ?? 0
+    let y = 90
+    const centers = {}
+    for (const n of model.nodes.filter((n) => n.col === 0)) {
+      centers[n.id] = y + h(n.id) / 2
+      n.x = COLS[0], n.y = y
+      y += h(n.id) + 26
+    }
+    const remote = model.edges.filter((e) => e.to === 'upload').map((e) => centers[e.from])
+    const localC = centers[model.edges.find((e) => e.to === 'local')?.from] ?? 90
+    const mid = (y + 90) / 2
+    for (const n of model.nodes.filter((n) => n.col > 0)) {
+      const c = n.id === 'upload' ? (remote.length ? remote.reduce((a, b) => a + b, 0) / remote.length : mid + 120) : n.id === 'local' ? localC : mid
+      n.x = COLS[n.col], n.y = Math.max(90, c - h(n.id) / 2)
+    }
+    const up = model.nodes.find((n) => n.id === 'upload'), lo = model.nodes.find((n) => n.id === 'local')
+    if (up && lo && Math.abs(up.y - lo.y) < h('local') + 24) up.y = lo.y + h('local') + 40
+    for (const n of model.nodes) {
+      const p = pos[n.id] || n
+      const el = els.get(n.id)
+      el.style.left = p.x + 'px', el.style.top = p.y + 'px'
+    }
+  }
+  function box(id) {
+    const el = els.get(id)
+    return el && { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }
+  }
+  function drawEdges() {
+    svg.innerHTML = model.edges.map((e) => {
+      const a = box(e.from), b = box(e.to)
+      if (!a || !b) return ''
+      const x1 = a.x + a.w, y1 = a.y + Math.min(a.h / 2, 60), x2 = b.x, y2 = b.y + Math.min(b.h / 2, 60)
+      const dx = Math.max(50, Math.abs(x2 - x1) / 2)
+      const d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`
+      const cls = `edge${e.err ? ' err' : e.active ? ' active' : ''}`
+      const label = e.label ? `<text class="elabel" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 8}" text-anchor="middle">${esc(e.label)}</text>` : ''
+      return `<path class="${cls}" d="${d}"/><circle cx="${x2}" cy="${y2}" r="3" fill="${e.err ? 'var(--err)' : e.active ? 'var(--flow)' : 'var(--idle)'}"/>${label}`
+    }).join('')
+  }
+  const apply = () => {
+    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`
+    vp.style.backgroundSize = `${22 * view.k}px ${22 * view.k}px`
+    vp.style.backgroundPosition = `${view.x}px ${view.y}px`
+  }
+  function fit() {
+    const bs = [...els.keys()].map(box).filter(Boolean)
+    if (!bs.length) return
+    const x0 = Math.min(...bs.map((b) => b.x)), y0 = Math.min(...bs.map((b) => b.y))
+    const x1 = Math.max(...bs.map((b) => b.x + b.w)), y1 = Math.max(...bs.map((b) => b.y + b.h))
+    const W = innerWidth, H = innerHeight - 70
+    view.k = Math.min(1.1, Math.max(0.25, Math.min((W - 40) / (x1 - x0), (H - 40) / (y1 - y0))))
+    view.x = (W - (x1 - x0) * view.k) / 2 - x0 * view.k
+    view.y = 70 + (H - (y1 - y0) * view.k) / 2 - y0 * view.k
+    apply()
+  }
+
+  // Interaction: drag the background to pan, wheel to zoom at the cursor, drag a card header to move it, click a card for details.
+  let drag = null
+  vp.addEventListener('pointerdown', (ev) => {
+    const node = ev.target.closest('.node')
+    drag = { node: node?.dataset.id, onHeader: !!ev.target.closest('.nh'), sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y, moved: false }
+    if (node) { const b = box(node.dataset.id); drag.nx = b.x, drag.ny = b.y } else vp.classList.add('panning')
+    vp.setPointerCapture(ev.pointerId)
+  })
+  vp.addEventListener('pointermove', (ev) => {
+    if (!drag) return
+    const dx = ev.clientX - drag.sx, dy = ev.clientY - drag.sy
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true
+    if (!drag.moved) return
+    if (drag.node && drag.onHeader) {
+      pos[drag.node] = { x: drag.nx + dx / view.k, y: drag.ny + dy / view.k }
+      const el = els.get(drag.node)
+      el.style.left = pos[drag.node].x + 'px', el.style.top = pos[drag.node].y + 'px'
+      drawEdges()
+    } else if (!drag.node || !drag.onHeader) (view.x = drag.vx + dx, view.y = drag.vy + dy, apply())
+  })
+  vp.addEventListener('pointerup', () => {
+    if (drag && !drag.moved && drag.node) select(drag.node)
+    else if (drag && !drag.moved && !drag.node) select(null)
+    if (drag?.node && drag.moved && drag.onHeader) savePos()
+    drag = null
+    vp.classList.remove('panning')
+  })
+  vp.addEventListener('wheel', (ev) => {
+    ev.preventDefault()
+    const k = Math.min(2, Math.max(0.25, view.k * Math.exp(-ev.deltaY * 0.0015)))
+    view.x = ev.clientX - ((ev.clientX - view.x) * k) / view.k
+    view.y = ev.clientY - ((ev.clientY - view.y) * k) / view.k
+    view.k = k
+    apply()
+  }, { passive: false })
+  function select(id) {
+    selected = id
+    $('#panel').classList.toggle('open', !!id)
+    for (const [k, el] of els) el.classList.toggle('sel', k === id)
+    if (id) $('#pbody').innerHTML = model.nodes.find((n) => n.id === id)?.detail() ?? ''
+  }
+  $('#close').onclick = () => select(null)
+  $('#fit').onclick = fit
+  $('#reset').onclick = () => { pos = {}; savePos(); render(); fit() }
+  addEventListener('keydown', (ev) => { if (ev.key === 'Escape') select(null); if (ev.key === 'f' && !ev.metaKey && !ev.ctrlKey) fit() })
+
+  /** Polls the server every 10 s; shows a banner when it cannot be reached. */
+  async function refresh() {
+    try {
+      const res = await fetch('/v1/flow', { cache: 'no-store' })
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      data = await res.json()
+      model = build(data)
+      render()
+      if (!fitted) (fit(), (fitted = true))
+      const worst = model.nodes.reduce((w, n) => (RANK[n.s] > RANK[w] ? n.s : w), 'ok')
+      const c = (s) => model.nodes.filter((n) => n.s === s).length
+      $('#overall').innerHTML = `<span class="dot s-${worst}"></span>${{ ok: 'all working', idle: 'working, some quiet', warn: 'needs a look', err: 'something is failing' }[worst]} · ${c('ok')} ok${c('warn') ? ` · ${c('warn')} warn` : ''}${c('err') ? ` · ${c('err')} failing` : ''}`
+      $('#meta').textContent = `v${data.server.version} · Sentry ${data.server.sentry ? 'on' : 'off'} · updated ${new Date(data.now).toLocaleTimeString()}`
+      $('#toast').classList.remove('show')
+    } catch (e) {
+      $('#toastmsg').textContent = 'Server unreachable: ' + e.message + '. Retrying.'
+      $('#toast').classList.add('show')
+    }
+  }
+  apply()
+  refresh()
+  setInterval(refresh, 10_000)
+  addEventListener('resize', () => fitted && fit())
+</script>
+</body>
+</html>
