@@ -13,8 +13,8 @@ collected from every machine on the tailnet. The data should be complete and fai
 | Machines | archlinux (server), macbook-air (Cursor CLI + Claude) and windows-desktop (Windows). backup-server is not collected (decided 2026-11-14). Anything from a coding session on a collected machine is included |
 | Secrets | Credentials are redacted at import, before data leaves the source machine. Personal details (emails, names) are **not** redacted |
 | Completeness | Lossless: every source record is kept, including Cursor's tree nodes |
-| Stack | Bun 1.4 + TypeScript, `bun:sqlite` (FTS5 confirmed), `Bun.zstdCompressSync` (confirmed) |
-| Distribution | One compiled binary with subcommands (`serve`, `collect`, `ingest`, `export`, `verify`); `bun build --compile` with `--target=bun-windows-x64` (desktop) and `--target=bun-darwin-arm64` (MacBook) |
+| Stack | C++23 (CMake + Ninja), SQLite with FTS5, zstd, PCRE2, cpp-httplib; outbound HTTP runs the system `curl`. Ported from Bun 1.4 + TypeScript; the database, CLI output, logs and wire formats stay the same ([cpp-port.md](cpp-port.md)) |
+| Distribution | One binary with subcommands (`serve`, `collect`, `ingest`, `export`, `verify`); `scripts/dist.sh` cross-compiles the `linux-x64`, `darwin-arm64`, `darwin-x64` and `windows-x64` presets with zig (`windows-x64` for the desktop, `darwin-arm64` for the MacBook), runs the Linux and Windows (wine) tests, then publishes |
 
 ## Source inventory (archlinux, measured 2026-11-13)
 
@@ -95,7 +95,7 @@ parts_fts     FTS5 over parts.text (kept in sync by triggers)
 ## Source adapters
 
 Each adapter (`src/adapters/`) has `discover()` (find sources for this platform) and, unless the source is
-raw-only, `normalize(records)` (build sessions, messages and parts). Readers (`src/core/capture.ts`) come in three types:
+raw-only, `normalize(records)` (build sessions, messages and parts). Readers (`src/core/capture.cpp`) come in three types:
 
 | Reader | Sources | Cursor |
 |---|---|---|
@@ -156,11 +156,12 @@ As built: `transcriptdb onboard <host>` creates a token (only its sha256 is stor
 and a one-time setup script at `/v1/onboard/<code>.sh|.ps1` (deleted on first fetch, 24h expiry). The script downloads
 the right binary from `/v1/dist/`, runs `setup` (token + redaction key), does a first `collect`, and installs the
 service. Collectors poll every 5 minutes and upload ~8 MB zstd batches to `POST /v1/ingest`; the server normalizes a
-source once its final batch arrives. All database writes go through one in-process queue.
+source once its final batch arrives. All database writes take one in-process lock in arrival order (`FifoMutex`); the
+local pass takes it once per source, so an upload does not wait for the rest of the pass.
 
 - One collector per machine (systemd user service on Linux; launchd agent on macOS; on Windows an `HKCU\…\Run` logon entry that starts
   `conhost --headless` with no window and no admin rights, logging to `%LOCALAPPDATA%\transcriptdb\transcriptdb-collect.log`). It watches the source paths
-  and sends batches to `POST /ingest`.
+  and sends batches to `POST /v1/ingest`.
 - A cursor advances only after the server acknowledges the batch. If archlinux is off or asleep, the source files act
   as the buffer and the collector catches up later. Sending the same data twice is harmless.
 - `tailscale serve` provides HTTPS at `https://archlinux.<tailnet>.ts.net`. Collectors also send a per-machine
@@ -182,16 +183,19 @@ As built (2026-11-14):
   before heartbeats) its card is judged by when its files were last stored: amber "uploading, old build" when
   that was in the last 30 minutes, grey otherwise. Upload counts restart with the server ("records since
   restart" in the first hour).
-- **Sentry** (project `<org>/transcriptdb-server`, DSN in `server.json` as `sentryDsn`, or `$SENTRY_DSN`). Only
+- **Sentry** (project `doppl/transcriptdb-server`, DSN in `server.json` as `sentryDsn`, or `$SENTRY_DSN`). Only
   the server talks to Sentry; collectors report through it:
-  - every `log.error` becomes an issue (real `Error`s keep their stack trace); collector failures arrive as
-    `[collect] source failed on collector` with `host` and `adapter` tags;
+  - every `log.error` becomes an issue; collector failures arrive as `[collect] source failed on collector` with
+    `host` and `adapter` tags;
   - every log line goes to Sentry Logs;
   - one cron monitor per machine (`collect-<host>`, `ingest-archlinux`), so Sentry alerts after two missed or
     failed passes, including when the server itself is down;
-  - tracing at `$SENTRY_TRACES_SAMPLE_RATE` (0.1); the flow view's polling is not traced;
-  - no request bodies, headers, query strings or user info; events and logs pass through the redaction rules.
-- Binaries are built with `--sourcemap`, so stack traces show `src/` file and line.
+  - tracing at `$SENTRY_TRACES_SAMPLE_RATE` (0.1), sent as classic transactions; the flow view's polling is not
+    traced;
+  - no request bodies, headers, query strings or user info; events, logs, check-ins and transactions pass through
+    the redaction rules.
+- The C++ server sends envelopes with `curl` and has no Sentry SDK, so issues have no stack traces. The log scope,
+  message and fields name the failing code ([cpp-port.md](cpp-port.md), "Ops module").
 
 ## Durability
 
@@ -217,17 +221,26 @@ model, machine, project, timestamps, `redaction_version`, and flags for opaque r
 | **3. Durability + export** (#4) | Litestream, scheduled `verify`, `export` to JSONL and Parquet | Restore drill passes from the backup-server replica |
 | **4. Extras** | Web UI (flow view done 2026-11-14), MCP search for agents, usage/cost dashboards, semantic search | |
 
-## Proposed layout
+## Layout
 
 ```
 src/
-  core/        schema, migrations, blobs, redaction, normalize
-  adapters/    cursor-cli.ts cursor-ide.ts claude.ts codex.ts opencode.ts gemini.ts history.ts
-  collector/   watch, cursors, batching
-  server/      ingest API
-  cli.ts       subcommands
-docs/PLAN.md
+  core/        text, json, log, platform (fs, processes, curl), db + schema, chunk store, redaction, capture,
+               normalize, config, sentry
+  adapters/    claude, codex, cursor (CLI, transcripts, SDK, IDE), gemini, opencode; adapters.cpp: the list + history
+  ingest.cpp   local passes, collector batches, rebuild, rescrub
+  collect.cpp  collector passes; uploader.cpp sends the batches
+  server.cpp   HTTP API (cpp-httplib); flow.cpp + ui/flow.html: flow view
+  service.cpp  systemd unit, launchd agent, Windows logon entry
+  main.cpp     subcommands
+tests/         one doctest executable per module
+cmake/         pinned dependencies, zig cross toolchain
+scripts/       dist.sh (cross-build, test, publish), zig.sh (pinned zig)
+docs/          PLAN.md, cpp-port.md (port contract and deviations), bugs.md
 ```
+
+The Bun/TypeScript version was removed after the port. Commit `349cb80` holds it; [cpp-port.md](cpp-port.md) says
+how to run it as the oracle.
 
 ## Open items
 

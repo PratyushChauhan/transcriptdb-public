@@ -1,0 +1,22 @@
+# Enforces the Power of 10 safety rules in AGENTS.md (rule numbers in comments).
+Checks: >
+  -*,
+  misc-no-recursion,
+  cppcoreguidelines-avoid-goto,
+  bugprone-infinite-loop,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-pro-type-reinterpret-cast,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  readability-function-size,
+  cppcoreguidelines-avoid-non-const-global-variables,
+  bugprone-unused-return-value,
+  bugprone-empty-catch,
+  bugprone-unchecked-optional-access,
+  cert-err33-c,
+  cppcoreguidelines-macro-usage
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/(src|tests)/.*'
+CheckOptions:
+  readability-function-size.LineThreshold: 60

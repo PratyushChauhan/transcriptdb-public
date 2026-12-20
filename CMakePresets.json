@@ -1,0 +1,27 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {"name": "base", "hidden": true, "generator": "Ninja", "binaryDir": "${sourceDir}/build/${presetName}"},
+    {"name": "dev", "inherits": "base", "displayName": "Debug build with the system clang",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++"}},
+    {"name": "release", "inherits": "base", "displayName": "Release build with the system clang",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++"}},
+    {"name": "zig", "hidden": true, "inherits": "base", "toolchainFile": "${sourceDir}/cmake/zig.cmake",
+     "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}},
+    {"name": "linux-x64", "inherits": "zig", "cacheVariables": {"ZIG_TARGET": "x86_64-linux-gnu.2.28"}},
+    {"name": "darwin-arm64", "inherits": "zig", "cacheVariables": {"ZIG_TARGET": "aarch64-macos.13.0"}},
+    {"name": "darwin-x64", "inherits": "zig", "cacheVariables": {"ZIG_TARGET": "x86_64-macos.13.0"}},
+    {"name": "windows-x64", "inherits": "zig", "cacheVariables": {"ZIG_TARGET": "x86_64-windows-gnu"}}
+  ],
+  "buildPresets": [
+    {"name": "dev", "configurePreset": "dev"},
+    {"name": "release", "configurePreset": "release"},
+    {"name": "linux-x64", "configurePreset": "linux-x64"},
+    {"name": "darwin-arm64", "configurePreset": "darwin-arm64"},
+    {"name": "darwin-x64", "configurePreset": "darwin-x64"},
+    {"name": "windows-x64", "configurePreset": "windows-x64"}
+  ],
+  "testPresets": [
+    {"name": "dev", "configurePreset": "dev", "output": {"outputOnFailure": true}}
+  ]
+}
