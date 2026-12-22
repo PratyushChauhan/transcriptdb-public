@@ -236,7 +236,7 @@ src/
 tests/         one doctest executable per module
 cmake/         pinned dependencies, zig cross toolchain
 scripts/       dist.sh (cross-build, test, publish), zig.sh (pinned zig)
-docs/          PLAN.md, cpp-port.md (port contract and deviations), bugs.md
+docs/          PLAN.md, cpp-port.md (port contract and deviations), public-snapshot.md (public repo), bugs.md
 ```
 
 The Bun/TypeScript version was removed after the port. Commit `349cb80` holds it; [cpp-port.md](cpp-port.md) says
